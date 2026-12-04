@@ -175,7 +175,7 @@ details li{margin-bottom:6px}
           <li>Bei Bügelfolie (Flex): im Schritt „Matte vorbereiten“ bei <b>jeder</b> Matte <b>Spiegeln</b> einschalten.</li>
           <li>Für Sticker mit Rand: in Design Space die Funktion <b>Offset</b> nutzen.</li>
         </ol>
-        <p class="msg">Version 1.2 · Dezember 2026</p>
+        <p class="msg">Version 1.2.1 · Dezember 2026</p>
       </details>
     </div>
   </aside>
@@ -1409,6 +1409,7 @@ const DS_MAX = 5000;   // Cricut-Hilfe: SVG-Uploads sind auf 5000 Pfade begrenzt
 const PT_PRO_MM = 72/25.4;   // Export: 1 SVG-Einheit = 1/72 Zoll – so stimmt die Größe auch, wenn Design Space die mm-Angabe ignoriert
 let S = {...DEF};
 try { Object.assign(S, JSON.parse(localStorage.getItem('foto2svg') || '{}')); } catch (e) {}
+let imgNr = 0, cache = {key:null};   // K14: Farbgruppen merken – Glätten/Kurven rechnen ohne neue Farbreduktion
 let img = null, fileBase = 'motiv', colors = {}, off = new Set(), layers = [], W = 0, H = 0, under = '', token = 0, timer = 0, dl = null;
 
 function store(){ try { localStorage.setItem('foto2svg', JSON.stringify(S)); } catch (e) {} }
@@ -1427,7 +1428,7 @@ function sample(){
   for (let i=0;i<6;i++){ const a=i*Math.PI/3; g.beginPath(); g.ellipse(300+Math.cos(a)*105,250+Math.sin(a)*105,85,58,a,0,Math.PI*2); g.fill(); }
   g.fillStyle = '#f2b32a'; g.beginPath(); g.arc(300,250,78,0,Math.PI*2); g.fill();
   g.fillStyle = '#e0517f'; for (let i=0;i<7;i++){ const a=i*Math.PI*2/7; g.beginPath(); g.arc(300+Math.cos(a)*40,250+Math.sin(a)*40,11,0,Math.PI*2); g.fill(); }
-  const im = new Image(); im.onload = () => { img = im; schedule(0); }; im.src = c.toDataURL('image/png');
+  const im = new Image(); im.onload = () => { img = im; imgNr++; schedule(0); }; im.src = c.toDataURL('image/png');
 }
 
 /* ---------- Bildaufbereitung ---------- */
@@ -1568,6 +1569,24 @@ async function run(){
   if (!img) return;
   const my = ++token; $('#mat').classList.add('is-busy'); $('#status').textContent = 'Rechne …';
   await new Promise(r => setTimeout(r, 30)); if (my !== token) return;
+  // Farbgruppen hängen nur von Bild, Detailgrad und Farb-Einstellungen ab – nicht von Glätten/Kurven
+  const key = JSON.stringify([imgNr, S.detail, S.mode, S.mode === 'mono' ? [S.thr, S.inv] : [S.k, S.bg, S.stack]]);
+  let plan;
+  if (cache.key === key){ plan = cache.plan; W = cache.W; H = cache.H; under = cache.under; }
+  else { plan = gruppen(); cache = {key, plan, W, H, under}; }
+  const out = [];
+  for (const p of plan){
+    await new Promise(r => setTimeout(r, 0)); if (my !== token) return;
+    out.push({auto:p.color, parts:trace(smoothMask(p.mask, S.smooth))});
+  }
+  const neu = out.filter(l => l.parts.length > 0);
+  if (neu.length !== layers.length){ off.clear(); colors = {}; }   // andere Ebenenzahl: Farben/Häkchen gehören nicht mehr zur selben Ebene
+  layers = neu;
+  $('#mat').classList.remove('is-busy');
+  render();
+}
+/* Farbgruppen (Masken) aus dem Bild: einfarbig per Schwelle, sonst k-Means in Lab */
+function gruppen(){
   const d = pixels(), n = W*H, plan = [];
   if (S.mode === 'mono'){
     const m = new Uint8Array(n);
@@ -1591,16 +1610,7 @@ async function run(){
       plan.push({color:hex(RGB[ci]), mask:m});
     });
   }
-  const out = [];
-  for (const p of plan){
-    await new Promise(r => setTimeout(r, 0)); if (my !== token) return;
-    out.push({auto:p.color, parts:trace(smoothMask(p.mask, S.smooth))});
-  }
-  const neu = out.filter(l => l.parts.length > 0);
-  if (neu.length !== layers.length){ off.clear(); colors = {}; }   // andere Ebenenzahl: Farben/Häkchen gehören nicht mehr zur selben Ebene
-  layers = neu;
-  $('#mat').classList.remove('is-busy');
-  render();
+  return plan;
 }
 function schedule(ms = 220){ clearTimeout(timer); timer = setTimeout(run, ms); }
 
@@ -1672,7 +1682,7 @@ $('#reset').addEventListener('click', () => { S = {...DEF}; colors = {}; off.cle
 function loadFile(f){
   if (!f || !f.type.startsWith('image/')) { say('Das ist keine Bilddatei.'); return; }
   const url = URL.createObjectURL(f), im = new Image();
-  im.onload = () => { img = im; fileBase = (f.name || 'motiv').replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N} _.-]/gu, '').trim() || 'motiv';
+  im.onload = () => { img = im; imgNr++; fileBase = (f.name || 'motiv').replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N} _.-]/gu, '').trim() || 'motiv';
     $('#fname').textContent = f.name || 'eingefügtes Bild'; $('#note').textContent = 'Ein Kästchen = 1 cm.';
     colors = {}; off.clear(); S.thr = otsu(pixels()); syncUI(); store(); schedule(0); say(''); };
   im.onerror = () => say('Dieses Bild lässt sich hier nicht öffnen. iPhone-Fotos (HEIC) bitte vorher als JPG speichern.');
